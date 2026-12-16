@@ -1,0 +1,5 @@
+{"deployments":[
+ {"booted":false,"staged":true,"version":"42.20261216.0","container-image-reference":"ostree-image-signed:docker://ghcr.io/legendaryos-linux-system/legendaryos-desktops:classic","requested-packages":["htop"]},
+ {"booted":true,"staged":false,"version":"42.20261215.0","container-image-reference":"ostree-image-signed:docker://ghcr.io/legendaryos-linux-system/legendaryos-desktops:classic","requested-packages":["htop","neovim"]},
+ {"booted":false,"staged":false,"version":"42.20261201.0","container-image-reference":"ostree-image-signed:docker://ghcr.io/legendaryos-linux-system/legendaryos-desktops:classic"}
+]}
