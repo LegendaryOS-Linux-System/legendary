@@ -1,0 +1,54 @@
+import Std.Os;
+import ui;
+import sys;
+
+func registry() {
+    $r = Os.env("LEGENDARY_REGISTRY");
+    if ($r === null || $r === "") { return "ghcr.io/legendaryos"; }
+    return $r;
+}
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "show";
+    if ($sub === "list") {
+        ui.heading($ctx, ui.t($ctx, "Dostępne edycje", "Available editions"));
+        echo "  for-desktops   classic | blue-environment";
+        echo "  for-servers    classic";
+        ui.info($ctx, ui.t($ctx, "For-Phones: obraz GSI wgrywany przez fastboot (LegendaryOS Media Writer).", "For-Phones: GSI image flashed over fastboot (LegendaryOS Media Writer)."));
+        return 0;
+    }
+    if ($sub === "show") {
+        $ed = sys.edition_info(sys.ostree_status(), sys.osrelease());
+        ui.kv($ctx, ui.t($ctx, "Edycja", "Edition"), $ed["edition"]);
+        ui.kv($ctx, "Branch", $ed["branch"]);
+        ui.kv($ctx, ui.t($ctx, "Obraz", "Image"), $ed["image"]);
+        return 0;
+    }
+    if ($sub === "switch") {
+        if (count($args) < 3) { ui.fail($ctx, "legendary edition switch <for-desktops|for-servers> <classic|blue-environment>"); return 2; }
+        $e = lower($args[1]);
+        $b = lower($args[2]);
+        if ($b === "blue") { $b = "blue-environment"; }
+        if (!in_array($e, ["for-desktops", "for-servers"])) {
+            ui.fail($ctx, ui.t($ctx, "Nieznana edycja: ", "Unknown edition: ") . $e);
+            return 2;
+        }
+        if (!in_array($b, ["classic", "blue-environment"]) || ($e === "for-servers" && $b !== "classic")) {
+            ui.fail($ctx, ui.t($ctx, "Nieznany lub niedostępny branch: ", "Unknown or unavailable branch: ") . $b);
+            return 2;
+        }
+        $ref = registry() . "/legendaryos-" . $e . ":" . $b;
+        ui.info($ctx, ui.t($ctx, "Nowy obraz: ", "New image: ") . $ref);
+        if (!ui.confirm($ctx, ui.t($ctx, "Przełączyć system na ten obraz? (wymaga restartu)", "Switch the system to this image? (needs a reboot)"))) {
+            ui.info($ctx, ui.t($ctx, "Anulowano.", "Cancelled."));
+            return 0;
+        }
+        $a = ["rebase", "ostree-unverified-registry:" . $ref];
+        if ($o["reboot"]) { $a[] = "--reboot"; }
+        $code = sys.act($ctx, "rpm-ostree", $a);
+        if ($code === 0 && !$o["reboot"]) { ui.ok($ctx, ui.t($ctx, "Gotowe. Nowa edycja uruchomi się po restarcie.", "Done. The new edition boots after a reboot.")); }
+        return $code;
+    }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie edition: ", "Unknown edition command: ") . $sub);
+    return 2;
+}
