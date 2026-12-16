@@ -1,0 +1,11 @@
+import ui;
+import sys;
+
+func run($ctx, $args, $o) {
+    ui.step($ctx, ui.t($ctx, "System (rpm-ostree)", "System (rpm-ostree)"));
+    $a = sys.act($ctx, "rpm-ostree", ["cleanup", "-bm"]);
+    ui.step($ctx, ui.t($ctx, "Aplikacje (Flatpak)", "Apps (Flatpak)"));
+    $b = sys.act($ctx, "flatpak", ["uninstall", "--unused", "-y", "--noninteractive"]);
+    if ($a === 0 && $b === 0) { ui.ok($ctx, ui.t($ctx, "Posprzątane.", "Cleaned up.")); return 0; }
+    return $a !== 0 ? $a : $b;
+}
