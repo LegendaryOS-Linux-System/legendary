@@ -1,0 +1,39 @@
+import Std.Os;
+import ui;
+import sys;
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "status";
+    $user = Os.home() . "/.config/wezterm";
+    $system = Os.env("LEGENDARY_WEZTERM_SYSTEM");
+    if ($system === null || $system === "") { $system = "/etc/wezterm"; }
+    if ($sub === "status") {
+        ui.heading($ctx, ui.t($ctx, "Terminal", "Terminal"));
+        ui.kv($ctx, "WezTerm", sys.have("wezterm") ? Os.which("wezterm") : null);
+        ui.kv($ctx, ui.t($ctx, "Konfiguracja użytkownika", "User config"), Os.exists($user . "/wezterm.lua") ? $user : null);
+        ui.kv($ctx, ui.t($ctx, "Konfiguracja systemowa", "System config"), Os.exists($system . "/wezterm.lua") ? $system : null);
+        return 0;
+    }
+    if ($sub === "reset") {
+        if (!Os.exists($system . "/wezterm.lua")) {
+            ui.fail($ctx, ui.t($ctx, "Brak konfiguracji systemowej: ", "No system config: ") . $system);
+            return 1;
+        }
+        if (!ui.confirm($ctx, ui.t($ctx, "Przywrócić domyślną konfigurację terminala?", "Restore the default terminal config?"))) { return 0; }
+        if ($ctx["dry"]) {
+            echo ui.dim($ctx, "  " . "$" . " " . "cp -r " . $system . " " . $user);
+            return 0;
+        }
+        if (Os.exists($user)) {
+            if (Os.exists($user . ".bak")) { Os.removeAll($user . ".bak"); }
+            Os.rename($user, $user . ".bak");
+            ui.info($ctx, ui.t($ctx, "Stara konfiguracja: ", "Old config: ") . $user . ".bak");
+        }
+        if (!Os.exists(Os.home() . "/.config")) { Os.mkdir(Os.home() . "/.config"); }
+        Os.copy($system, $user);
+        ui.ok($ctx, ui.t($ctx, "Konfiguracja przywrócona.", "Config restored."));
+        return 0;
+    }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie terminal: ", "Unknown terminal command: ") . $sub);
+    return 2;
+}
