@@ -1,0 +1,46 @@
+import ui;
+import sys;
+
+func run($ctx, $args, $o) {
+    $do_system = !$o["apps"];
+    $do_apps = !$o["system"] && !$o["no-flatpak"];
+    $code = 0;
+
+    if ($do_system) {
+        ui.step($ctx, ui.t($ctx, "System (rpm-ostree)", "System (rpm-ostree)"));
+        if (!sys.have("rpm-ostree") && !$ctx["dry"]) {
+            ui.warn($ctx, ui.t($ctx, "Brak rpm-ostree — pomijam aktualizację systemu.", "rpm-ostree missing — skipping the system update."));
+        } else if ($o["check"]) {
+            $code = sys.act($ctx, "rpm-ostree", ["upgrade", "--check"]);
+        } else {
+            $a = ["upgrade"];
+            if ($o["reboot"]) { $a[] = "--reboot"; }
+            $code = sys.act($ctx, "rpm-ostree", $a);
+            if ($code !== 0) {
+                ui.fail($ctx, ui.t($ctx, "Aktualizacja systemu nie powiodła się (kod " . $code . ").", "System update failed (code " . $code . ")."));
+                return $code;
+            }
+        }
+    }
+
+    if ($do_apps && !$o["check"]) {
+        ui.step($ctx, ui.t($ctx, "Aplikacje (Flatpak)", "Apps (Flatpak)"));
+        if (!sys.have("flatpak") && !$ctx["dry"]) {
+            ui.warn($ctx, ui.t($ctx, "Brak flatpak — pomijam aplikacje.", "flatpak missing — skipping apps."));
+        } else {
+            $fc = sys.act($ctx, "flatpak", ["update", "-y", "--noninteractive"]);
+            if ($fc !== 0) { ui.warn($ctx, ui.t($ctx, "Aktualizacja aplikacji zakończyła się kodem " . $fc . ".", "App update finished with code " . $fc . ".")); $code = $fc; }
+        }
+    }
+
+    if (!$ctx["dry"] && $do_system && !$o["check"]) {
+        $st = sys.ostree_status();
+        if (sys.pending($st) !== null) {
+            echo "";
+            ui.warn($ctx, ui.t($ctx, "Nowe wydanie (" . sys.field(sys.pending($st), "version", "?") . ") zadziała po restarcie: systemctl reboot", "New release (" . sys.field(sys.pending($st), "version", "?") . ") will apply after a reboot: systemctl reboot"));
+        } else {
+            ui.ok($ctx, ui.t($ctx, "System jest aktualny.", "System is up to date."));
+        }
+    }
+    return $code;
+}
