@@ -1,0 +1,70 @@
+import Std.Os;
+import Std.Json;
+import ui;
+import sys;
+
+func collect() {
+    $os = sys.osrelease();
+    $st = sys.ostree_status();
+    $ed = sys.edition_info($st, $os);
+    $b = sys.booted($st);
+    $p = sys.pending($st);
+    $r = sys.rollback_target($st);
+    $mem = sys.memory();
+    $dk = sys.disk("/");
+    return [
+        "system"   => has_key($os, "PRETTY_NAME") ? $os["PRETTY_NAME"] : "Linux",
+        "edition"  => $ed["edition"],
+        "branch"   => $ed["branch"],
+        "image"    => $ed["image"],
+        "atomic"   => $st !== null,
+        "version"  => sys.field($b, "version"),
+        "pending"  => sys.field($p, "version"),
+        "rollback" => sys.field($r, "version"),
+        "layered"  => count(sys.field($b, "requested-packages", [])),
+        "kernel"   => sys.kernel(),
+        "host"     => Os.hostname(),
+        "uptime"   => sys.uptime_seconds(),
+        "mem_used" => $mem["used"],
+        "mem_total" => $mem["total"],
+        "disk_free" => $dk === null ? null : $dk["free"],
+        "disk_total" => $dk === null ? null : $dk["total"],
+        "desktop"  => Os.env("XDG_CURRENT_DESKTOP"),
+        "session"  => Os.env("XDG_SESSION_TYPE"),
+        "reboot_required" => $p !== null
+    ];
+}
+
+func run($ctx, $args, $o) {
+    $i = collect();
+    if ($ctx["json"]) { echo Json.encodePretty($i); return 0; }
+    ui.heading($ctx, "LegendaryOS");
+    ui.kv($ctx, ui.t($ctx, "System", "System"), $i["system"]);
+    ui.kv($ctx, ui.t($ctx, "Edycja", "Edition"), $i["edition"]);
+    ui.kv($ctx, "Branch", $i["branch"]);
+    ui.kv($ctx, ui.t($ctx, "Wersja obrazu", "Image version"), $i["version"]);
+    ui.kv($ctx, ui.t($ctx, "Obraz", "Image"), $i["image"]);
+    ui.kv($ctx, ui.t($ctx, "Jądro", "Kernel"), $i["kernel"]);
+    ui.kv($ctx, ui.t($ctx, "Komputer", "Host"), $i["host"]);
+    ui.kv($ctx, ui.t($ctx, "Czas pracy", "Uptime"), sys.human_duration($i["uptime"]));
+    ui.kv($ctx, ui.t($ctx, "Pamięć", "Memory"), sys.human_bytes($i["mem_used"]) . " / " . sys.human_bytes($i["mem_total"]));
+    if ($i["disk_total"] !== null) {
+        ui.kv($ctx, ui.t($ctx, "Dysk (/)", "Disk (/)"), ui.t($ctx, "wolne ", "free ") . sys.human_bytes($i["disk_free"]) . " / " . sys.human_bytes($i["disk_total"]));
+    }
+    $de = $i["desktop"] === null ? null : $i["desktop"] . ($i["session"] === null ? "" : " (" . $i["session"] . ")");
+    ui.kv($ctx, ui.t($ctx, "Pulpit", "Desktop"), $de);
+    if (!$i["atomic"]) {
+        ui.warn($ctx, ui.t($ctx, "To nie jest system atomowy (brak rpm-ostree) — część poleceń będzie niedostępna.", "Not an atomic system (rpm-ostree missing) — some commands are unavailable."));
+        return 0;
+    }
+    ui.heading($ctx, ui.t($ctx, "Wdrożenia", "Deployments"));
+    ui.kv($ctx, ui.t($ctx, "Uruchomione", "Booted"), $i["version"]);
+    ui.kv($ctx, ui.t($ctx, "Oczekujące", "Pending"), $i["pending"]);
+    ui.kv($ctx, ui.t($ctx, "Poprzednie", "Previous"), $i["rollback"]);
+    ui.kv($ctx, ui.t($ctx, "Doinstalowane pakiety", "Layered packages"), "" . $i["layered"]);
+    if ($i["reboot_required"]) {
+        echo "";
+        ui.warn($ctx, ui.t($ctx, "Nowe wydanie czeka na restart: systemctl reboot", "A new release is waiting for a reboot: systemctl reboot"));
+    }
+    return 0;
+}
