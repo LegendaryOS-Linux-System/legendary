@@ -1,0 +1,116 @@
+#!/usr/bin/env zsi
+# legendary — narzędzie systemowe LegendaryOS (Z#). Użycie: legendary --help
+import Std.Os;
+import Std.Args;
+import ui;
+import cmd_status;
+import cmd_update;
+import cmd_rollback;
+import cmd_pkg;
+import cmd_app;
+import cmd_edition;
+import cmd_pxde;
+import cmd_terminal;
+import cmd_clean;
+import cmd_doctor;
+import cmd_completion;
+
+func version() { return "0.1.0"; }
+
+func spec() {
+    return [
+        "name" => "legendary", "version" => version(), "summary" => "LegendaryOS system tool", "positional" => "POLECENIE [ARGUMENTY]",
+        "options" => [
+            ["long" => "dry-run", "short" => "n", "flag" => true, "help" => "nic nie zmieniaj, tylko pokaż polecenia"],
+            ["long" => "yes", "short" => "y", "flag" => true, "help" => "nie pytaj o potwierdzenie"],
+            ["long" => "json", "flag" => true, "help" => "wyjście JSON (status, pkg list)"],
+            ["long" => "quiet", "short" => "q", "flag" => true, "help" => "mniej komunikatów"],
+            ["long" => "no-color", "flag" => true, "help" => "bez kolorów"],
+            ["long" => "lang", "value" => "pl|en", "help" => "język komunikatów"],
+            ["long" => "check", "flag" => true, "help" => "update: tylko sprawdź aktualizacje"],
+            ["long" => "reboot", "flag" => true, "help" => "update/rollback/edition: zrestartuj po zakończeniu"],
+            ["long" => "system", "flag" => true, "help" => "update: tylko system"],
+            ["long" => "apps", "flag" => true, "help" => "update: tylko aplikacje Flatpak"],
+            ["long" => "no-flatpak", "flag" => true, "help" => "update: pomiń aplikacje"]
+        ]
+    ];
+}
+
+func detect_lang($o) {
+    if ($o["lang"] === "pl" || $o["lang"] === "en") { return $o["lang"]; }
+    foreach (["LEGENDARY_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] as $v) {
+        $x = Os.env($v);
+        if ($x !== null && $x !== "") { return starts_with(lower($x), "pl") ? "pl" : "en"; }
+    }
+    return "en";
+}
+
+func make_ctx($o) {
+    $color = !$o["no-color"] && !$o["json"] && Os.env("NO_COLOR") === null && Os.env("TERM") !== "dumb";
+    return ["color" => $color, "quiet" => $o["quiet"], "dry" => $o["dry-run"], "yes" => $o["yes"], "json" => $o["json"], "lang" => detect_lang($o)];
+}
+
+func help($ctx) {
+    $b = fn($s) => ui.bold($ctx, $s);
+    $c = fn($s) => ui.cyan($ctx, $s);
+    echo $b("legendary " . version()) . " — " . ui.t($ctx, "narzędzie systemowe LegendaryOS", "LegendaryOS system tool");
+    echo "";
+    echo $b(ui.t($ctx, "Użycie", "Usage")) . ": legendary [" . ui.t($ctx, "opcje", "options") . "] " . ui.t($ctx, "POLECENIE", "COMMAND") . " [" . ui.t($ctx, "argumenty", "arguments") . "]";
+    echo "";
+    echo $b(ui.t($ctx, "Polecenia", "Commands"));
+    $rows = [
+        ["status", "Informacje o systemie, obrazie i wdrożeniach", "System, image and deployment info"],
+        ["update", "Aktualizuj system i aplikacje (--check, --reboot, --system, --apps)", "Update system and apps (--check, --reboot, --system, --apps)"],
+        ["rollback", "Wróć do poprzedniego obrazu systemu", "Roll back to the previous system image"],
+        ["pkg", "install|remove|list|reset — pakiety RPM na obrazie", "install|remove|list|reset — layered RPM packages"],
+        ["app", "install|remove|list|search — aplikacje Flatpak", "install|remove|list|search — Flatpak apps"],
+        ["edition", "show|list|switch <edycja> <branch>", "show|list|switch <edition> <branch>"],
+        ["pxde", "status|apply|reset|wallpaper — wygląd PxDE", "status|apply|reset|wallpaper — PxDE look"],
+        ["terminal", "status|reset — konfiguracja WezTerm", "status|reset — WezTerm config"],
+        ["clean", "Zwolnij miejsce (stare wdrożenia, nieużywane runtime'y)", "Free space (old deployments, unused runtimes)"],
+        ["doctor", "Diagnostyka systemu", "System diagnostics"],
+        ["completion", "bash — uzupełnianie poleceń", "bash — shell completion"]
+    ];
+    foreach ($rows as $r) { echo "  " . $c(ui.pad($r[0], 12)) . ui.t($ctx, $r[1], $r[2]); }
+    echo "";
+    echo $b(ui.t($ctx, "Opcje", "Options"));
+    echo "  " . $c(ui.pad("-n, --dry-run", 18)) . ui.t($ctx, "pokaż polecenia, nic nie zmieniaj", "show commands, change nothing");
+    echo "  " . $c(ui.pad("-y, --yes", 18)) . ui.t($ctx, "nie pytaj o potwierdzenie", "do not ask for confirmation");
+    echo "  " . $c(ui.pad("    --json", 18)) . ui.t($ctx, "wyjście JSON (status, pkg list)", "JSON output (status, pkg list)");
+    echo "  " . $c(ui.pad("-q, --quiet", 18)) . ui.t($ctx, "mniej komunikatów", "fewer messages");
+    echo "  " . $c(ui.pad("    --no-color", 18)) . ui.t($ctx, "bez kolorów (także NO_COLOR)", "no colors (also NO_COLOR)");
+    echo "  " . $c(ui.pad("    --lang pl|en", 18)) . ui.t($ctx, "język (także LEGENDARY_LANG)", "language (also LEGENDARY_LANG)");
+    echo "  " . $c(ui.pad("-h, --help", 18)) . ui.t($ctx, "ta pomoc", "this help");
+    echo "  " . $c(ui.pad("    --version", 18)) . ui.t($ctx, "wersja", "version");
+    return null;
+}
+
+func dispatch($ctx, $cmd, $rest, $o) {
+    if ($cmd === "status" || $cmd === "s") { return cmd_status.run($ctx, $rest, $o); }
+    if ($cmd === "update" || $cmd === "upgrade") { return cmd_update.run($ctx, $rest, $o); }
+    if ($cmd === "rollback") { return cmd_rollback.run($ctx, $rest, $o); }
+    if ($cmd === "pkg" || $cmd === "packages") { return cmd_pkg.run($ctx, $rest, $o); }
+    if ($cmd === "app" || $cmd === "apps") { return cmd_app.run($ctx, $rest, $o); }
+    if ($cmd === "edition") { return cmd_edition.run($ctx, $rest, $o); }
+    if ($cmd === "pxde") { return cmd_pxde.run($ctx, $rest, $o); }
+    if ($cmd === "terminal") { return cmd_terminal.run($ctx, $rest, $o); }
+    if ($cmd === "clean") { return cmd_clean.run($ctx, $rest, $o); }
+    if ($cmd === "doctor") { return cmd_doctor.run($ctx, $rest, $o); }
+    if ($cmd === "completion") { return cmd_completion.run($ctx, $rest, $o); }
+    if ($cmd === "version") { echo "legendary " . version(); return 0; }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie: ", "Unknown command: ") . $cmd . "  (legendary --help)");
+    return 2;
+}
+
+func main(): int {
+    $r = null;
+    try { $r = Args.parse(spec()); }
+    catch (Exception $e) { eecho("legendary: " . $e->getMessage()); return 2; }
+    $o = $r["opts"];
+    $ctx = make_ctx($o);
+    if ($r["version"]) { echo "legendary " . version(); return 0; }
+    $a = $r["args"];
+    if ($r["help"] || count($a) === 0 || $a[0] === "help") { help($ctx); return 0; }
+    try { return dispatch($ctx, $a[0], array_slice($a, 1), $o); }
+    catch (Exception $e) { ui.fail($ctx, $e->getMessage()); return 1; }
+}
