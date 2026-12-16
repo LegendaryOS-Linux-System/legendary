@@ -1,0 +1,52 @@
+import ui;
+import sys;
+
+func names($ctx, $list) {
+    if (count($list) === 0) {
+        ui.fail($ctx, ui.t($ctx, "Podaj nazwy pakietów.", "Give at least one package name."));
+        return null;
+    }
+    foreach ($list as $n) {
+        if (!sys.valid_name($n)) {
+            ui.fail($ctx, ui.t($ctx, "Niepoprawna nazwa pakietu: ", "Invalid package name: ") . $n);
+            return null;
+        }
+    }
+    return $list;
+}
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "list";
+    $rest = array_slice($args, 1);
+
+    if ($sub === "list") {
+        $b = sys.booted(sys.ostree_status());
+        $pk = sys.field($b, "requested-packages", []);
+        if ($ctx["json"]) { echo "[" . join(array_map_q($pk), ", ") . "]"; return 0; }
+        if (count($pk) === 0) { ui.info($ctx, ui.t($ctx, "Brak doinstalowanych pakietów.", "No layered packages.")); return 0; }
+        ui.heading($ctx, ui.t($ctx, "Doinstalowane pakiety", "Layered packages"));
+        foreach ($pk as $p) { echo "  • " . $p; }
+        return 0;
+    }
+    if ($sub === "install" || $sub === "remove") {
+        $n = names($ctx, $rest);
+        if ($n === null) { return 2; }
+        $a = $sub === "install" ? ["install", "--idempotent"] : ["uninstall"];
+        foreach ($n as $x) { $a[] = $x; }
+        $code = sys.act($ctx, "rpm-ostree", $a);
+        if ($code === 0) { ui.ok($ctx, ui.t($ctx, "Zmiana wejdzie w życie po restarcie.", "The change takes effect after a reboot.")); }
+        return $code;
+    }
+    if ($sub === "reset") {
+        if (!ui.confirm($ctx, ui.t($ctx, "Usunąć wszystkie doinstalowane pakiety?", "Remove all layered packages?"))) { return 0; }
+        return sys.act($ctx, "rpm-ostree", ["reset"]);
+    }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie pkg: ", "Unknown pkg command: ") . $sub);
+    return 2;
+}
+
+func array_map_q($list) {
+    $out = [];
+    foreach ($list as $x) { $out[] = "\"" . $x . "\""; }
+    return $out;
+}
