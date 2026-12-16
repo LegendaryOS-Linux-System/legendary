@@ -1,0 +1,190 @@
+import Std.Os;
+import Std.Json;
+import Std.Text;
+import ui;
+
+func have($cmd) { return Os.which($cmd) !== null; }
+
+# polecenie tylko do odczytu: zwraca [status, stdout, stderr]; brak polecenia => status 127
+func capture($cmd, $args) { return Os.run($cmd, $args); }
+
+# stdout (przycięty) albo "" przy błędzie
+func out_of($cmd, $args) {
+    $r = Os.run($cmd, $args);
+    if ($r["status"] !== 0) { return ""; }
+    return trim($r["stdout"]);
+}
+
+# polecenie zmieniające system: pokazuje je, w --dry-run nie wykonuje, inaczej dziedziczy terminal (postęp na żywo)
+func act($ctx, $cmd, $args) {
+    if (!$ctx["quiet"]) { echo ui.dim($ctx, "  " . "$" . " " . $cmd . " " . join($args, " ")); }
+    if ($ctx["dry"]) { return 0; }
+    if (!have($cmd)) {
+        ui.fail($ctx, ui.t($ctx, "Nie znaleziono polecenia: ", "Command not found: ") . $cmd);
+        return 127;
+    }
+    return Os.exec($cmd, $args);
+}
+
+func read_file($path) {
+    if (!Os.exists($path)) { return ""; }
+    return Os.readFile($path);
+}
+
+# /etc/os-release -> tablica asocjacyjna (cudzysłowy zdjęte)
+func osrelease() {
+    $r = [];
+    foreach (split(read_file("/etc/os-release"), "\n") as $line) {
+        $line = trim($line);
+        if ($line === "" || starts_with($line, "#")) { continue; }
+        $i = index_of($line, "=");
+        if ($i < 0) { continue; }
+        $k = substr($line, 0, $i);
+        $v = substr($line, $i + 1, strlen($line) - $i - 1);
+        if (strlen($v) >= 2 && starts_with($v, "\"") && ends_with($v, "\"")) { $v = substr($v, 1, strlen($v) - 2); }
+        $r[$k] = $v;
+    }
+    return $r;
+}
+
+# `rpm-ostree status --json` albo null, gdy to nie system atomowy / polecenie zawiodło
+func ostree_status() {
+    if (!have("rpm-ostree")) { return null; }
+    $r = Os.run("rpm-ostree", ["status", "--json"]);
+    if ($r["status"] !== 0) { return null; }
+    try { return Json.decode($r["stdout"]); } catch (Exception $e) { return null; }
+}
+
+func deployments($st) {
+    if ($st === null || !has_key($st, "deployments")) { return []; }
+    return $st["deployments"];
+}
+
+func booted_index($st) {
+    $ds = deployments($st);
+    $n = count($ds);
+    for ($i = 0; $i < $n; $i++) {
+        if (has_key($ds[$i], "booted") && $ds[$i]["booted"]) { return $i; }
+    }
+    return -1;
+}
+
+func booted($st) {
+    $i = booted_index($st);
+    if ($i < 0) { return null; }
+    return deployments($st)[$i];
+}
+
+# wdrożenie czekające na restart (przed uruchomionym na liście) albo null
+func pending($st) {
+    $b = booted_index($st);
+    if ($b > 0) { return deployments($st)[0]; }
+    return null;
+}
+
+# poprzednie wdrożenie (po uruchomionym) albo null
+func rollback_target($st) {
+    $b = booted_index($st);
+    $ds = deployments($st);
+    if ($b >= 0 && $b + 1 < count($ds)) { return $ds[$b + 1]; }
+    return null;
+}
+
+func field($d, $key, $default = null) {
+    if ($d !== null && has_key($d, $key) && $d[$key] !== null) { return $d[$key]; }
+    return $default;
+}
+
+# "ostree-image-signed:docker://ghcr.io/legendaryos/legendaryos-for-desktops:classic" => [edition, branch]
+func parse_image($ref) {
+    if ($ref === null || $ref === "") { return null; }
+    $parts = split($ref, "/");
+    $name = $parts[count($parts) - 1];
+    $at = index_of($name, "@");
+    if ($at >= 0) { $name = substr($name, 0, $at); }
+    $tp = split($name, ":");
+    if (count($tp) < 2 || !starts_with($tp[0], "legendaryos-")) { return null; }
+    return ["edition" => substr($tp[0], 12, strlen($tp[0]) - 12), "branch" => $tp[1]];
+}
+
+# edycja i branch: z obrazu bootc, a gdy go brak — ze zmiennych w os-release (LEGENDARY_EDITION / LEGENDARY_BRANCH)
+func edition_info($st, $os) {
+    $b = booted($st);
+    $img = parse_image(field($b, "container-image-reference", ""));
+    if ($img !== null) { return ["edition" => $img["edition"], "branch" => $img["branch"], "image" => field($b, "container-image-reference", "")]; }
+    $e = has_key($os, "LEGENDARY_EDITION") ? $os["LEGENDARY_EDITION"] : null;
+    $br = has_key($os, "LEGENDARY_BRANCH") ? $os["LEGENDARY_BRANCH"] : null;
+    return ["edition" => $e, "branch" => $br, "image" => null];
+}
+
+func human_bytes($n) {
+    $units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    $v = $n + 0.0;
+    $i = 0;
+    while ($v >= 1024.0 && $i < 4) { $v = $v / 1024.0; $i++; }
+    if ($i === 0) { return $n . " B"; }
+    $r = Math.round($v * 10.0) / 10.0;
+    return $r . " " . $units[$i];
+}
+
+func human_duration($sec) {
+    $s = intval($sec);
+    $d = intval($s / 86400);
+    $h = intval(($s % 86400) / 3600);
+    $m = intval(($s % 3600) / 60);
+    if ($d > 0) { return $d . "d " . $h . "h " . $m . "m"; }
+    if ($h > 0) { return $h . "h " . $m . "m"; }
+    return $m . "m";
+}
+
+func uptime_seconds() {
+    $raw = trim(read_file("/proc/uptime"));
+    if ($raw === "") { return 0; }
+    return intval(split($raw, ".")[0]);
+}
+
+# [used, total] w bajtach z /proc/meminfo
+func memory() {
+    $total = 0; $avail = 0;
+    foreach (split(read_file("/proc/meminfo"), "\n") as $line) {
+        $p = split(trim($line), ":");
+        if (count($p) < 2) { continue; }
+        $kb = intval(split(trim($p[1]), " ")[0]) * 1024;
+        if ($p[0] === "MemTotal") { $total = $kb; }
+        if ($p[0] === "MemAvailable") { $avail = $kb; }
+    }
+    return ["used" => $total - $avail, "total" => $total];
+}
+
+# wolne miejsce na ścieżce: [free, total] w bajtach (df -Pk)
+func disk($path) {
+    $r = Os.run("df", ["-Pk", $path]);
+    if ($r["status"] !== 0) { return null; }
+    $lines = split(trim($r["stdout"]), "\n");
+    if (count($lines) < 2) { return null; }
+    $cols = [];
+    foreach (split($lines[1], " ") as $c) { if ($c !== "") { $cols[] = $c; } }
+    if (count($cols) < 4) { return null; }
+    return ["total" => intval($cols[1]) * 1024, "free" => intval($cols[3]) * 1024];
+}
+
+func kernel() { return trim(read_file("/proc/sys/kernel/osrelease")); }
+
+# gdzie leżą dane PxDE: ~/.local/share albo /usr/share (pierwsze istniejące), null gdy brak
+func data_path($rel) {
+    $user = Os.home() . "/.local/share/" . $rel;
+    if (Os.exists($user)) { return $user; }
+    $sys = "/usr/share/" . $rel;
+    if (Os.exists($sys)) { return $sys; }
+    return null;
+}
+
+# nazwa pakietu / identyfikator: litery, cyfry i . _ + - (bez opcji zaczynających się od -)
+func valid_name($s) {
+    if ($s === null || $s === "" || strlen($s) > 128) { return false; }
+    if (!(is_alpha(substr($s, 0, 1)) || is_digit(substr($s, 0, 1)))) { return false; }
+    foreach (chars($s) as $c) {
+        if (!(is_alpha($c) || is_digit($c) || $c === "." || $c === "_" || $c === "+" || $c === "-")) { return false; }
+    }
+    return true;
+}
