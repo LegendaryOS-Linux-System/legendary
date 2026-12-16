@@ -1,0 +1,64 @@
+import Std.Os;
+import Std.Text;
+
+func paint($ctx, $code, $s) {
+    if (!$ctx["color"]) { return $s; }
+    $e = chr(27);
+    return $e . "[" . $code . "m" . $s . $e . "[0m";
+}
+func bold($ctx, $s)    { return paint($ctx, "1", $s); }
+func dim($ctx, $s)     { return paint($ctx, "2", $s); }
+func red($ctx, $s)     { return paint($ctx, "31", $s); }
+func green($ctx, $s)   { return paint($ctx, "32", $s); }
+func yellow($ctx, $s)  { return paint($ctx, "33", $s); }
+func cyan($ctx, $s)    { return paint($ctx, "36", $s); }
+func accent($ctx, $s)  { return paint($ctx, "38;2;155;77;255", $s); }
+
+# tekst zależny od języka: t($ctx, "po polsku", "in English")
+func t($ctx, $pl, $en) {
+    if ($ctx["lang"] === "pl") { return $pl; }
+    return $en;
+}
+
+# dopełnienie do szerokości liczonej w znakach (nie bajtach), żeby polskie litery nie psuły tabel
+func pad($s, $n) {
+    $len = Text.length($s);
+    if ($len >= $n) { return $s; }
+    return $s . repeat(" ", $n - $len);
+}
+
+func info($ctx, $m) {
+    if ($ctx["quiet"]) { return null; }
+    echo accent($ctx, "::") . " " . $m;
+    return null;
+}
+func step($ctx, $m) {
+    if ($ctx["quiet"]) { return null; }
+    echo "";
+    echo accent($ctx, "==>") . " " . bold($ctx, $m);
+    return null;
+}
+func ok($ctx, $m)   { if (!$ctx["quiet"]) { echo green($ctx, "✔") . " " . $m; } return null; }
+func warn($ctx, $m) { eecho(yellow($ctx, "!") . " " . $m); return null; }
+func fail($ctx, $m) { eecho(red($ctx, "✖") . " " . $m); return null; }
+
+func heading($ctx, $m) {
+    echo "";
+    echo bold($ctx, accent($ctx, $m));
+    return null;
+}
+func kv($ctx, $k, $v) {
+    if ($v === null || $v === "") { $v = dim($ctx, "—"); }
+    echo "  " . dim($ctx, pad($k, 23)) . $v;
+    return null;
+}
+
+# pytanie tak/nie; w trybie --yes zawsze tak, w --dry-run nic nie jest wykonywane, więc też tak
+func confirm($ctx, $question) {
+    if ($ctx["yes"] || $ctx["dry"]) { return true; }
+    necho($question . " " . dim($ctx, t($ctx, "[t/N]", "[y/N]")) . " ");
+    $a = read_line();
+    if ($a === null) { return false; }
+    $a = lower(trim($a));
+    return in_array($a, ["t", "tak", "y", "yes"]);
+}
