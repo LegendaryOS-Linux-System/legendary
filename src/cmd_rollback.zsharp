@@ -1,0 +1,27 @@
+import ui;
+import sys;
+
+func run($ctx, $args, $o) {
+    $st = sys.ostree_status();
+    if ($st === null && !$ctx["dry"]) {
+        ui.fail($ctx, ui.t($ctx, "Rollback wymaga systemu atomowego (rpm-ostree).", "Rollback needs an atomic system (rpm-ostree)."));
+        return 1;
+    }
+    $target = sys.rollback_target($st);
+    if ($target === null && !$ctx["dry"]) {
+        ui.fail($ctx, ui.t($ctx, "Nie ma poprzedniego wdrożenia, do którego można wrócić.", "There is no previous deployment to roll back to."));
+        return 1;
+    }
+    ui.info($ctx, ui.t($ctx, "Powrót do wersji: ", "Rolling back to: ") . sys.field($target, "version", "?"));
+    if (!ui.confirm($ctx, ui.t($ctx, "Cofnąć system do poprzedniego obrazu?", "Roll the system back to the previous image?"))) {
+        ui.info($ctx, ui.t($ctx, "Anulowano.", "Cancelled."));
+        return 0;
+    }
+    $a = ["rollback"];
+    if ($o["reboot"]) { $a[] = "--reboot"; }
+    $code = sys.act($ctx, "rpm-ostree", $a);
+    if ($code === 0 && !$o["reboot"]) {
+        ui.ok($ctx, ui.t($ctx, "Gotowe. Poprzedni obraz uruchomi się po restarcie: systemctl reboot", "Done. The previous image boots after a reboot: systemctl reboot"));
+    }
+    return $code;
+}
