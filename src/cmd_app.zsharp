@@ -1,0 +1,25 @@
+import ui;
+import sys;
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "list";
+    $rest = array_slice($args, 1);
+    if ($sub === "list") {
+        return sys.act($ctx, "flatpak", ["list", "--app", "--columns=application,name,version"]);
+    }
+    if ($sub === "search") {
+        if (count($rest) === 0) { ui.fail($ctx, ui.t($ctx, "Podaj szukaną frazę.", "Give a search term.")); return 2; }
+        return sys.act($ctx, "flatpak", ["search", join($rest, " ")]);
+    }
+    if ($sub === "install" || $sub === "remove") {
+        if (count($rest) === 0) { ui.fail($ctx, ui.t($ctx, "Podaj identyfikator aplikacji, np. org.mozilla.firefox.", "Give an app ID, e.g. org.mozilla.firefox.")); return 2; }
+        foreach ($rest as $id) {
+            if (!sys.valid_name($id)) { ui.fail($ctx, ui.t($ctx, "Niepoprawny identyfikator: ", "Invalid app ID: ") . $id); return 2; }
+        }
+        $a = $sub === "install" ? ["install", "-y", "--noninteractive", "flathub"] : ["uninstall", "-y", "--noninteractive"];
+        foreach ($rest as $id) { $a[] = $id; }
+        return sys.act($ctx, "flatpak", $a);
+    }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie app: ", "Unknown app command: ") . $sub);
+    return 2;
+}
