@@ -1,0 +1,8 @@
+[package]
+name        = "legendary"
+version     = "0.1.0"
+edition     = "0.2"
+kind        = "bin"
+entry       = "src/main.zsharp"
+description = "Narzędzie systemowe LegendaryOS: aktualizacje, rollback, pakiety, edycje, PxDE, diagnostyka"
+license     = "Apache-2.0"
