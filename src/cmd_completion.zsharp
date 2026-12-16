@@ -1,0 +1,19 @@
+import ui;
+
+func run($ctx, $args, $o) {
+    $shell = count($args) > 0 ? $args[0] : "bash";
+    if ($shell !== "bash") { ui.fail($ctx, ui.t($ctx, "Obsługiwany jest tylko bash.", "Only bash is supported.")); return 2; }
+    echo "_legendary() {";
+    echo "  local cur=\"\${COMP_WORDS[COMP_CWORD]}\" prev=\"\${COMP_WORDS[COMP_CWORD-1]}\"";
+    echo "  case \"\$prev\" in";
+    echo "    pkg) COMPREPLY=( \$(compgen -W \"install remove list reset\" -- \"\$cur\") ); return;;";
+    echo "    app) COMPREPLY=( \$(compgen -W \"install remove list search\" -- \"\$cur\") ); return;;";
+    echo "    edition) COMPREPLY=( \$(compgen -W \"show list switch\" -- \"\$cur\") ); return;;";
+    echo "    pxde) COMPREPLY=( \$(compgen -W \"status apply reset wallpaper\" -- \"\$cur\") ); return;;";
+    echo "    terminal) COMPREPLY=( \$(compgen -W \"status reset\" -- \"\$cur\") ); return;;";
+    echo "  esac";
+    echo "  COMPREPLY=( \$(compgen -W \"status update rollback pkg app edition pxde terminal clean doctor completion version help --dry-run --yes --json --quiet --no-color --check --reboot --system --apps --no-flatpak\" -- \"\$cur\") )";
+    echo "}";
+    echo "complete -F _legendary legendary";
+    return 0;
+}
