@@ -1,0 +1,63 @@
+import Std.Os;
+import ui;
+import sys;
+
+func line($ctx, $level, $name, $detail) {
+    $mark = ui.green($ctx, "✔");
+    if ($level === "warn") { $mark = ui.yellow($ctx, "!"); }
+    if ($level === "fail") { $mark = ui.red($ctx, "✖"); }
+    echo "  " . $mark . " " . ui.pad($name, 22) . ui.dim($ctx, $detail);
+    return $level;
+}
+
+func run($ctx, $args, $o) {
+    ui.heading($ctx, ui.t($ctx, "Diagnostyka", "Diagnostics"));
+    $warn = 0; $fail = 0;
+    $levels = [];
+    $os = sys.osrelease();
+    $st = sys.ostree_status();
+
+    $name = has_key($os, "PRETTY_NAME") ? $os["PRETTY_NAME"] : "?";
+    $levels[] = line($ctx, "ok", ui.t($ctx, "System", "System"), $name);
+
+    if ($st !== null) { $levels[] = line($ctx, "ok", "rpm-ostree", ui.t($ctx, "działa", "working")); }
+    else { $levels[] = line($ctx, "fail", "rpm-ostree", ui.t($ctx, "niedostępny — to nie jest system atomowy?", "unavailable — not an atomic system?")); }
+
+    if (sys.have("flatpak")) {
+        $r = sys.capture("flatpak", ["remotes"]);
+        if ($r["status"] === 0 && contains($r["stdout"], "flathub")) { $levels[] = line($ctx, "ok", "Flatpak", "flathub"); }
+        else { $levels[] = line($ctx, "warn", "Flatpak", ui.t($ctx, "brak repozytorium flathub", "flathub remote missing")); }
+    } else { $levels[] = line($ctx, "warn", "Flatpak", ui.t($ctx, "nie zainstalowany", "not installed")); }
+
+    $dk = sys.disk("/var");
+    if ($dk === null) { $levels[] = line($ctx, "warn", ui.t($ctx, "Miejsce w /var", "Space in /var"), "?"); }
+    else if ($dk["free"] < 2147483648) { $levels[] = line($ctx, "warn", ui.t($ctx, "Miejsce w /var", "Space in /var"), sys.human_bytes($dk["free"]) . ui.t($ctx, " (mało)", " (low)")); }
+    else { $levels[] = line($ctx, "ok", ui.t($ctx, "Miejsce w /var", "Space in /var"), sys.human_bytes($dk["free"])); }
+
+    if (sys.pending($st) !== null) { $levels[] = line($ctx, "warn", ui.t($ctx, "Restart", "Reboot"), ui.t($ctx, "czeka nowe wydanie", "a new release is waiting")); }
+    else { $levels[] = line($ctx, "ok", ui.t($ctx, "Restart", "Reboot"), ui.t($ctx, "niepotrzebny", "not needed")); }
+
+    if (sys.data_path("plasma/look-and-feel/org.legendaryos.pxde") !== null) { $levels[] = line($ctx, "ok", "PxDE", ui.t($ctx, "zainstalowane", "installed")); }
+    else { $levels[] = line($ctx, "warn", "PxDE", ui.t($ctx, "nie zainstalowane", "not installed")); }
+
+    $fonts = sys.capture("fc-list", []);
+    if ($fonts["status"] === 0 && contains($fonts["stdout"], "Pixelify")) { $levels[] = line($ctx, "ok", ui.t($ctx, "Czcionki pixel", "Pixel fonts"), "Pixelify Sans"); }
+    else { $levels[] = line($ctx, "warn", ui.t($ctx, "Czcionki pixel", "Pixel fonts"), ui.t($ctx, "nie znaleziono Pixelify Sans", "Pixelify Sans not found")); }
+
+    if (sys.have("wezterm")) { $levels[] = line($ctx, "ok", "WezTerm", Os.which("wezterm")); }
+    else { $levels[] = line($ctx, "warn", "WezTerm", ui.t($ctx, "nie zainstalowany", "not installed")); }
+
+    $sess = Os.env("XDG_SESSION_TYPE");
+    if ($sess === "wayland") { $levels[] = line($ctx, "ok", ui.t($ctx, "Sesja", "Session"), "Wayland"); }
+    else { $levels[] = line($ctx, "warn", ui.t($ctx, "Sesja", "Session"), $sess === null ? ui.t($ctx, "brak sesji graficznej", "no graphical session") : $sess); }
+
+    foreach ($levels as $l) {
+        if ($l === "warn") { $warn++; }
+        if ($l === "fail") { $fail++; }
+    }
+    echo "";
+    if ($fail > 0) { ui.fail($ctx, ui.t($ctx, "Problemy krytyczne: ", "Critical problems: ") . $fail . ui.t($ctx, ", ostrzeżenia: ", ", warnings: ") . $warn); return 1; }
+    if ($warn > 0) { ui.warn($ctx, ui.t($ctx, "Ostrzeżenia: ", "Warnings: ") . $warn); return 0; }
+    ui.ok($ctx, ui.t($ctx, "Wszystko w porządku.", "All good."));
+    return 0;
+}
