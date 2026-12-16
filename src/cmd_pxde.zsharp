@@ -1,0 +1,83 @@
+import Std.Os;
+import ui;
+import sys;
+
+func components() {
+    return [
+        ["Look-and-Feel",    "plasma/look-and-feel/org.legendaryos.pxde"],
+        ["Plasma theme",     "plasma/desktoptheme/PxDE"],
+        ["Color scheme",     "color-schemes/PxDE.colors"],
+        ["Aurorae",          "aurorae/themes/PxDE"],
+        ["Alt+Tab",          "kwin/tabbox/pxde"],
+        ["Cursors",          "icons/PxDE-Cursors"],
+        ["Wallpaper Nebula", "wallpapers/PxDE-Nebula"],
+        ["Wallpaper Skyline", "wallpapers/PxDE-Skyline"],
+        ["Fonts",            "fonts/pxde"]
+    ];
+}
+
+func wallpaper_file($name) {
+    $dir = sys.data_path("wallpapers/PxDE-" . $name . "/contents/images");
+    if ($dir === null) { return null; }
+    return $dir . "/1920x1080.png";
+}
+
+func status($ctx) {
+    $missing = 0;
+    ui.heading($ctx, "PxDE");
+    foreach (components() as $c) {
+        $p = sys.data_path($c[1]);
+        if ($p === null) {
+            $missing++;
+            echo "  " . ui.red($ctx, "✖") . " " . ui.pad($c[0], 20) . ui.dim($ctx, ui.t($ctx, "brak", "missing"));
+        } else {
+            echo "  " . ui.green($ctx, "✔") . " " . ui.pad($c[0], 20) . ui.dim($ctx, $p);
+        }
+    }
+    if ($missing > 0) {
+        echo "";
+        ui.warn($ctx, ui.t($ctx, "Brakuje części PxDE. Zainstaluj pakiet PxDE-Look (install.sh).", "Some PxDE parts are missing. Install the PxDE-Look package (install.sh)."));
+        return 1;
+    }
+    return 0;
+}
+
+func apply($ctx, $wall) {
+    if (!$ctx["dry"] && sys.data_path("plasma/look-and-feel/org.legendaryos.pxde") === null) {
+        ui.fail($ctx, ui.t($ctx, "PxDE nie jest zainstalowane (legendary pxde status).", "PxDE is not installed (legendary pxde status)."));
+        return 1;
+    }
+    ui.step($ctx, ui.t($ctx, "Stosuję PxDE", "Applying PxDE"));
+    $code = sys.act($ctx, "plasma-apply-lookandfeel", ["-a", "org.legendaryos.pxde"]);
+    sys.act($ctx, "plasma-apply-colorscheme", ["PxDE"]);
+    sys.act($ctx, "plasma-apply-cursortheme", ["PxDE-Cursors"]);
+    sys.act($ctx, "plasma-apply-desktoptheme", ["PxDE"]);
+    sys.act($ctx, "kwriteconfig6", ["--file", "kwinrc", "--group", "TabBox", "--key", "LayoutName", "pxde"]);
+    sys.act($ctx, "kwriteconfig6", ["--file", "kwinrc", "--group", "org.kde.kdecoration2", "--key", "theme", "__aurorae__svg__PxDE"]);
+    $w = wallpaper_file($wall);
+    if ($w !== null) { sys.act($ctx, "plasma-apply-wallpaperimage", [$w]); }
+    sys.act($ctx, "qdbus6", ["org.kde.KWin", "/KWin", "reconfigure"]);
+    ui.ok($ctx, ui.t($ctx, "Gotowe. Wyloguj się i zaloguj, żeby załadować kursory i splash.", "Done. Log out and back in to load cursors and splash."));
+    return $code;
+}
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "status";
+    if ($sub === "status") { return status($ctx); }
+    if ($sub === "apply") { return apply($ctx, "Nebula"); }
+    if ($sub === "wallpaper") {
+        $n = count($args) > 1 ? lower($args[1]) : "nebula";
+        if ($n !== "nebula" && $n !== "skyline") { ui.fail($ctx, "legendary pxde wallpaper <nebula|skyline>"); return 2; }
+        $w = wallpaper_file($n === "nebula" ? "Nebula" : "Skyline");
+        if ($w === null && !$ctx["dry"]) { ui.fail($ctx, ui.t($ctx, "Nie znaleziono tapety.", "Wallpaper not found.")); return 1; }
+        return sys.act($ctx, "plasma-apply-wallpaperimage", [$w === null ? "PxDE-" . $n : $w]);
+    }
+    if ($sub === "reset") {
+        if (!ui.confirm($ctx, ui.t($ctx, "Wrócić do domyślnego wyglądu Breeze Dark?", "Go back to the default Breeze Dark look?"))) { return 0; }
+        $c = sys.act($ctx, "plasma-apply-lookandfeel", ["-a", "org.kde.breezedark.desktop"]);
+        sys.act($ctx, "plasma-apply-cursortheme", ["breeze_cursors"]);
+        return $c;
+    }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie pxde: ", "Unknown pxde command: ") . $sub);
+    return 2;
+}
