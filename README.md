@@ -44,7 +44,7 @@ Zmienna `LEGENDARY_ROOT=katalog` kieruje odczyt i zapis `login`, `tools`, `shell
 
 ## Instalacja
 ```bash
-sudo ./install.lua           # natywna binarka (zzc+gcc) albo launcher na zsi  (plik jest skryptem bash)
+sudo ./install.lua           # natywna binarka (zzc+gcc) albo launcher na zsi  (skrypt Lua, wymaga interpretera `lua`)
 ./install.lua --script       # launcher + źródła w /usr/lib/legendary
 DESTDIR=$PWD/rootfs ./install.lua   # do budowy obrazu
 ```
@@ -57,7 +57,7 @@ Potrzebne: `zsi` (https://github.com/Zenit-Linux/zsi) lub `zzc` + `gcc`. Bibliot
 | `src/ui.zsharp` | kolory, komunikaty PL/EN (`ui.t`), tabele, potwierdzenia |
 | `src/sys.zsharp` | uruchamianie poleceń z `--dry-run`, `os-release`, stan `rpm-ostree status --json`, pamięć/dysk |
 | `src/cmd_*.zsharp` | po jednym pliku na polecenie |
-| `tests/run.lua` | testy (skrypt bash) na atrapach `rpm-ostree`/`flatpak`/KDE (187 asercji) |
+| `tests/run.lua` | testy (skrypt Lua) na atrapach `rpm-ostree`/`flatpak`/KDE (187 asercji) |
 
 ## Bezpieczeństwo
 Polecenia są uruchamiane **z tablicą argumentów, bez powłoki**, a nazwy pakietów i identyfikatory Flatpak są walidowane
@@ -66,8 +66,8 @@ Uwaga: `edition switch` używa `ostree-unverified-registry:` — przełącz na `
 
 ## Testy
 ```bash
-bash tests/run.lua path/to/zsi                      # interpreter
-zzc src/main.zsharp -o build/legendary && LEGENDARY_BIN=build/legendary bash tests/run.lua   # natywnie
+lua tests/run.lua path/to/zsi                       # interpreter
+zzc src/main.zsharp -o build/legendary && LEGENDARY_BIN=build/legendary lua tests/run.lua   # natywnie
 ```
 Testy sprawdzają wyjście, kody wyjścia i **dokładne** polecenia, jakie zostałyby uruchomione (atrapy zapisują wywołania do logu).
 
