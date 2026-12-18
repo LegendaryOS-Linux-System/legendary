@@ -11,11 +11,14 @@ import cmd_app;
 import cmd_edition;
 import cmd_pxde;
 import cmd_terminal;
+import cmd_login;
+import cmd_tools;
+import cmd_shell;
 import cmd_clean;
 import cmd_doctor;
 import cmd_completion;
 
-func version() { return "0.1.0"; }
+func version() { return "0.2.0"; }
 
 func spec() {
     return [
@@ -23,7 +26,7 @@ func spec() {
         "options" => [
             ["long" => "dry-run", "short" => "n", "flag" => true, "help" => "nic nie zmieniaj, tylko pokaż polecenia"],
             ["long" => "yes", "short" => "y", "flag" => true, "help" => "nie pytaj o potwierdzenie"],
-            ["long" => "json", "flag" => true, "help" => "wyjście JSON (status, pkg list)"],
+            ["long" => "json", "flag" => true, "help" => "wyjście JSON (status, login, tools, pkg list)"],
             ["long" => "quiet", "short" => "q", "flag" => true, "help" => "mniej komunikatów"],
             ["long" => "no-color", "flag" => true, "help" => "bez kolorów"],
             ["long" => "lang", "value" => "pl|en", "help" => "język komunikatów"],
@@ -31,7 +34,8 @@ func spec() {
             ["long" => "reboot", "flag" => true, "help" => "update/rollback/edition: zrestartuj po zakończeniu"],
             ["long" => "system", "flag" => true, "help" => "update: tylko system"],
             ["long" => "apps", "flag" => true, "help" => "update: tylko aplikacje Flatpak"],
-            ["long" => "no-flatpak", "flag" => true, "help" => "update: pomiń aplikacje"]
+            ["long" => "no-flatpak", "flag" => true, "help" => "update: pomiń aplikacje"],
+            ["long" => "layout", "flag" => true, "help" => "pxde apply: zresetuj też układ panelu"]
         ]
     ];
 }
@@ -65,8 +69,11 @@ func help($ctx) {
         ["pkg", "install|remove|list|reset — pakiety RPM na obrazie", "install|remove|list|reset — layered RPM packages"],
         ["app", "install|remove|list|search — aplikacje Flatpak", "install|remove|list|search — Flatpak apps"],
         ["edition", "show|list|switch <edycja> <branch>", "show|list|switch <edition> <branch>"],
-        ["pxde", "status|apply|reset|wallpaper — wygląd PxDE", "status|apply|reset|wallpaper — PxDE look"],
+        ["pxde", "status|apply|default|reset|wallpaper — wygląd PxDE (apply --layout: też panel)", "status|apply|default|reset|wallpaper — PxDE look (apply --layout: panel too)"],
         ["terminal", "status|reset — konfiguracja WezTerm", "status|reset — WezTerm config"],
+        ["login", "status|ask|auto [konto] — hasło czy autologowanie w SDDM", "status|ask|auto [user] — SDDM password or autologin"],
+        ["tools", "status|list|verify|mount|umount|run — narzędzia HackerOS", "status|list|verify|mount|umount|run — HackerOS tools"],
+        ["shell", "status|repair — zsh, Oh My Zsh, powerlevel10k", "status|repair — zsh, Oh My Zsh, powerlevel10k"],
         ["clean", "Zwolnij miejsce (stare wdrożenia, nieużywane runtime'y)", "Free space (old deployments, unused runtimes)"],
         ["doctor", "Diagnostyka systemu", "System diagnostics"],
         ["completion", "bash — uzupełnianie poleceń", "bash — shell completion"]
@@ -76,7 +83,7 @@ func help($ctx) {
     echo $b(ui.t($ctx, "Opcje", "Options"));
     echo "  " . $c(ui.pad("-n, --dry-run", 18)) . ui.t($ctx, "pokaż polecenia, nic nie zmieniaj", "show commands, change nothing");
     echo "  " . $c(ui.pad("-y, --yes", 18)) . ui.t($ctx, "nie pytaj o potwierdzenie", "do not ask for confirmation");
-    echo "  " . $c(ui.pad("    --json", 18)) . ui.t($ctx, "wyjście JSON (status, pkg list)", "JSON output (status, pkg list)");
+    echo "  " . $c(ui.pad("    --json", 18)) . ui.t($ctx, "wyjście JSON (status, login, tools, pkg list)", "JSON output (status, login, tools, pkg list)");
     echo "  " . $c(ui.pad("-q, --quiet", 18)) . ui.t($ctx, "mniej komunikatów", "fewer messages");
     echo "  " . $c(ui.pad("    --no-color", 18)) . ui.t($ctx, "bez kolorów (także NO_COLOR)", "no colors (also NO_COLOR)");
     echo "  " . $c(ui.pad("    --lang pl|en", 18)) . ui.t($ctx, "język (także LEGENDARY_LANG)", "language (also LEGENDARY_LANG)");
@@ -94,6 +101,9 @@ func dispatch($ctx, $cmd, $rest, $o) {
     if ($cmd === "edition") { return cmd_edition.run($ctx, $rest, $o); }
     if ($cmd === "pxde") { return cmd_pxde.run($ctx, $rest, $o); }
     if ($cmd === "terminal") { return cmd_terminal.run($ctx, $rest, $o); }
+    if ($cmd === "login") { return cmd_login.run($ctx, $rest, $o); }
+    if ($cmd === "tools" || $cmd === "hackeros") { return cmd_tools.run($ctx, $rest, $o); }
+    if ($cmd === "shell") { return cmd_shell.run($ctx, $rest, $o); }
     if ($cmd === "clean") { return cmd_clean.run($ctx, $rest, $o); }
     if ($cmd === "doctor") { return cmd_doctor.run($ctx, $rest, $o); }
     if ($cmd === "completion") { return cmd_completion.run($ctx, $rest, $o); }
@@ -109,7 +119,9 @@ func main(): int {
     $o = $r["opts"];
     $ctx = make_ctx($o);
     if ($r["version"]) { echo "legendary " . version(); return 0; }
-    $a = $r["args"];
+    $a = [];
+    foreach ($r["args"] as $x) { $a[] = $x; }
+    foreach ($r["rest"] as $x) { $a[] = $x; }         # po `--` wszystko jest argumentem polecenia (np. legendary tools run -- bit --version)
     if ($r["help"] || count($a) === 0 || $a[0] === "help") { help($ctx); return 0; }
     try { return dispatch($ctx, $a[0], array_slice($a, 1), $o); }
     catch (Exception $e) { ui.fail($ctx, $e->getMessage()); return 1; }
