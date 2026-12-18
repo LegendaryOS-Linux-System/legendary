@@ -1,0 +1,144 @@
+import Std.Os;
+import Std.Json;
+import ui;
+import sys;
+
+# Narzędzia HackerOS: obraz /usr/share/HackerOS/hackeros-tools.squashfs (h#, bit, hackerc, bytes, hedit, ngt, hco, getit).
+# Binarki są w obrazie, w /usr/bin leżą tylko wrappery, które montują go na żądanie (run-hackeros-tools.automount).
+# Obrazu nie ma w edycji for-phones.
+
+func image() { return sys.root() . "/usr/share/HackerOS/hackeros-tools.squashfs"; }
+func mount_point() { return sys.root() . "/run/hackeros/tools"; }
+func id_file() { return sys.root() . "/usr/libexec/legendaryos/hackeros-tools.id"; }
+func helper() { return "/usr/libexec/legendaryos/hackeros-tool"; }
+
+func is_mounted() {
+    $mp = mount_point();
+    foreach (split(sys.read_file("/proc/self/mountinfo"), "\n") as $line) {
+        $f = split($line, " ");
+        if (count($f) > 4 && $f[4] === $mp) { return true; }
+    }
+    return false;
+}
+
+# zawartość pliku z obrazu: z zamontowanego albo przez unsquashfs (bez roota i bez montowania); null gdy się nie da
+func image_file($name) {
+    $p = mount_point() . "/" . $name;
+    if (Os.exists($p)) { return sys.read_file($p); }
+    if (!Os.exists(image()) || !sys.have("unsquashfs")) { return null; }
+    $r = sys.capture("unsquashfs", ["-cat", image(), $name]);
+    if ($r["status"] !== 0) { return null; }
+    return $r["stdout"];
+}
+
+# [[nazwa, wersja, wydanie], ...] z pliku VERSIONS w obrazie; null, gdy nie da się go odczytać
+func versions() {
+    $t = image_file("VERSIONS");
+    if ($t === null) { return null; }
+    $rows = [];
+    foreach (split($t, "\n") as $line) {
+        $f = [];
+        foreach (split(trim($line), " ") as $c) { if ($c !== "") { $f[] = $c; } }
+        if (count($f) >= 3) { $rows[] = [$f[0], $f[1], $f[2]]; }
+    }
+    return $rows;
+}
+
+# nazwa wrappera w /usr/bin dla narzędzia z obrazu (hsharp ma też h#)
+func wrappers($tool) {
+    if ($tool === "hsharp") { return ["h#", "hsharp"]; }
+    return [$tool];
+}
+
+func expected_id() { return trim(sys.read_file(id_file())); }
+
+func actual_id() {
+    $r = sys.capture("sha256sum", [image()]);
+    if ($r["status"] !== 0) { return null; }
+    return substr(trim($r["stdout"]), 0, 16);
+}
+
+func edition_note($ctx) {
+    if (sys.edition_quick() === "for-phones") {
+        ui.info($ctx, ui.t($ctx, "Edycja for-phones nie zawiera narzędzi HackerOS (/usr/share/HackerOS).", "The for-phones edition does not ship the HackerOS tools (/usr/share/HackerOS)."));
+        return true;
+    }
+    return false;
+}
+
+func status($ctx) {
+    $present = Os.exists(image());
+    $v = $present ? versions() : null;
+    if ($ctx["json"]) {
+        $tools = [];
+        if ($v !== null) { foreach ($v as $r) { $tools[] = ["name" => $r[0], "version" => $r[1], "release" => $r[2]]; } }
+        echo Json.encodePretty(["present" => $present, "image" => image(), "mounted" => is_mounted(), "tools" => $tools]);
+        return $present ? 0 : 1;
+    }
+    ui.heading($ctx, ui.t($ctx, "Narzędzia HackerOS", "HackerOS tools"));
+    if (!$present) {
+        ui.kv($ctx, ui.t($ctx, "Obraz", "Image"), null);
+        if (edition_note($ctx)) { return 0; }
+        ui.fail($ctx, ui.t($ctx, "Brak obrazu: ", "Image missing: ") . image());
+        return 1;
+    }
+    ui.kv($ctx, ui.t($ctx, "Obraz", "Image"), image());
+    ui.kv($ctx, ui.t($ctx, "Rozmiar", "Size"), sys.human_bytes(Os.size(image())));
+    ui.kv($ctx, ui.t($ctx, "Zamontowany", "Mounted"), is_mounted() ? mount_point() : ui.t($ctx, "nie (zamontuje się przy pierwszym użyciu)", "no (mounts on first use)"));
+    if ($v === null) {
+        ui.warn($ctx, ui.t($ctx, "Nie można odczytać listy wersji (brak unsquashfs i obraz nie jest zamontowany).", "Cannot read the version list (no unsquashfs and the image is not mounted)."));
+        return 0;
+    }
+    echo "";
+    foreach ($v as $r) {
+        $w = [];
+        foreach (wrappers($r[0]) as $c) { if (Os.exists(sys.root() . "/usr/bin/" . $c)) { $w[] = $c; } }
+        echo "  " . ui.green($ctx, count($w) > 0 ? "✔" : "!") . " " . ui.pad($r[0], 9) . ui.pad($r[1], 10) . ui.dim($ctx, ui.pad($r[2], 10) . (count($w) > 0 ? "/usr/bin/" . join($w, ", ") : ui.t($ctx, "brak wrappera", "no wrapper")));
+    }
+    return 0;
+}
+
+func verify($ctx) {
+    if (!Os.exists(image())) { ui.fail($ctx, ui.t($ctx, "Brak obrazu: ", "Image missing: ") . image()); return 1; }
+    $want = expected_id();
+    $got = actual_id();
+    if ($got === null) { ui.fail($ctx, ui.t($ctx, "Nie udało się policzyć sumy kontrolnej (sha256sum).", "Could not compute the checksum (sha256sum).")); return 1; }
+    if ($want === "") { ui.warn($ctx, ui.t($ctx, "Brak pliku z sumą wzorcową: ", "No reference checksum file: ") . id_file()); return 1; }
+    if ($want !== $got) {
+        ui.fail($ctx, ui.t($ctx, "Obraz różni się od wzorca (jest ", "Image differs from the reference (is ") . $got . ui.t($ctx, ", powinno być ", ", should be ") . $want . ").");
+        return 1;
+    }
+    ui.ok($ctx, ui.t($ctx, "Obraz jest nienaruszony (", "Image is intact (") . $got . ").");
+    return 0;
+}
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "status";
+    if ($sub === "status") { return status($ctx); }
+    if ($sub === "list") {
+        $v = Os.exists(image()) ? versions() : null;
+        if ($v === null) { ui.fail($ctx, ui.t($ctx, "Nie można odczytać listy narzędzi.", "Cannot read the tool list.")); return 1; }
+        foreach ($v as $r) { echo $r[0] . " " . $r[1]; }
+        return 0;
+    }
+    if ($sub === "verify") { return verify($ctx); }
+    if ($sub === "path") {
+        if (!Os.exists(image())) { return 1; }
+        echo image();
+        return 0;
+    }
+    if ($sub === "mount" || $sub === "umount") {
+        if (!Os.exists(image())) { ui.fail($ctx, ui.t($ctx, "Brak obrazu: ", "Image missing: ") . image()); return 1; }
+        if (!$ctx["dry"] && !sys.is_root()) { return sys.via_sudo($ctx, ["tools", $sub]); }
+        return sys.act($ctx, "systemctl", [$sub === "mount" ? "start" : "stop", "run-hackeros-tools.mount"]);
+    }
+    if ($sub === "run") {
+        if (count($args) < 2) { ui.fail($ctx, "legendary tools run -- <" . ui.t($ctx, "narzędzie", "tool") . "> [" . ui.t($ctx, "argumenty", "arguments") . "]"); return 2; }
+        if (!sys.valid_name($args[1])) { ui.fail($ctx, ui.t($ctx, "Zła nazwa narzędzia: ", "Bad tool name: ") . $args[1]); return 2; }
+        $rest = [];
+        foreach (array_slice($args, 1) as $a) { $rest[] = $a; }
+        return sys.act($ctx, helper(), $rest);
+    }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie tools: ", "Unknown tools command: ") . $sub . "  (status|list|verify|path|mount|umount|run)");
+    return 2;
+}
