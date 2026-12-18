@@ -1,0 +1,97 @@
+import Std.Os;
+import ui;
+import sys;
+
+# Powłoka użytkownika: zsh + Oh My Zsh + powerlevel10k (pliki startowe z /etc/skel).
+# Typowa usterka starszych obrazów: ~/.p10k.zsh było kopią ~/.zshrc i wczytywało samo siebie w nieskończoność
+# (terminal wisiał na "Loading terminal...").
+
+func skel() { return sys.root() . "/etc/skel"; }
+
+# wynik: lista [klucz, poziom, opis]; poziom ok|warn|fail
+func checks() {
+    $h = Os.home();
+    $r = [];
+    $zshrc = $h . "/.zshrc";
+    $p10k = $h . "/.p10k.zsh";
+    $omz = $h . "/.oh-my-zsh";
+    if (!Os.exists($zshrc)) { $r[] = ["zshrc", "fail", $zshrc]; } else { $r[] = ["zshrc", "ok", $zshrc]; }
+    if (Os.exists($p10k)) {
+        if (contains(Os.readFile($p10k), "oh-my-zsh.sh")) { $r[] = ["p10k", "fail", "loop"]; } else { $r[] = ["p10k", "ok", $p10k]; }
+    } else { $r[] = ["p10k", "warn", $p10k]; }
+    if (!Os.exists($omz . "/oh-my-zsh.sh")) { $r[] = ["omz", "fail", $omz]; }
+    else if (!Os.exists($omz . "/custom/themes/powerlevel10k")) { $r[] = ["omz", "fail", "powerlevel10k"]; }
+    else { $r[] = ["omz", "ok", $omz]; }
+    return $r;
+}
+
+func label($ctx, $k) {
+    if ($k === "zshrc") { return "~/.zshrc"; }
+    if ($k === "p10k") { return "~/.p10k.zsh"; }
+    return "Oh My Zsh";
+}
+
+func detail($ctx, $c) {
+    if ($c[0] === "p10k" && $c[2] === "loop") { return ui.t($ctx, "wczytuje samo siebie (kopia .zshrc) — terminal się zapętla", "sources itself (a copy of .zshrc) — the terminal loops"); }
+    if ($c[1] === "fail" || $c[1] === "warn") { return ui.t($ctx, "brak: ", "missing: ") . $c[2]; }
+    return $c[2];
+}
+
+func status($ctx) {
+    ui.heading($ctx, ui.t($ctx, "Powłoka (zsh)", "Shell (zsh)"));
+    $bad = 0;
+    ui.kv($ctx, "zsh", sys.have("zsh") ? Os.which("zsh") : null);
+    foreach (checks() as $c) {
+        $mark = ui.green($ctx, "✔");
+        if ($c[1] === "warn") { $mark = ui.yellow($ctx, "!"); }
+        if ($c[1] === "fail") { $mark = ui.red($ctx, "✖"); $bad++; }
+        echo "  " . $mark . " " . ui.pad(label($ctx, $c[0]), 16) . ui.dim($ctx, detail($ctx, $c));
+    }
+    if ($bad > 0) {
+        echo "";
+        ui.warn($ctx, ui.t($ctx, "Napraw: legendary shell repair", "Fix: legendary shell repair"));
+        return 1;
+    }
+    return 0;
+}
+
+# kopia z /etc/skel; stary plik/katalog zostaje jako <nazwa>.bak
+func restore($ctx, $name) {
+    $src = skel() . "/" . $name;
+    $dst = Os.home() . "/" . $name;
+    if (!Os.exists($src)) { ui.warn($ctx, ui.t($ctx, "Brak wzorca: ", "No template: ") . $src); return false; }
+    if (!$ctx["quiet"]) { echo ui.dim($ctx, "  " . "cp" . " " . $src . " " . $dst); }
+    if ($ctx["dry"]) { return true; }
+    if (Os.exists($dst)) {
+        if (Os.exists($dst . ".bak")) { Os.removeAll($dst . ".bak"); }
+        Os.rename($dst, $dst . ".bak");
+    }
+    Os.copy($src, $dst);
+    return true;
+}
+
+func repair($ctx) {
+    $todo = [];
+    foreach (checks() as $c) {
+        if ($c[1] === "ok") { continue; }
+        if ($c[0] === "zshrc") { $todo[] = ".zshrc"; }
+        if ($c[0] === "p10k") { $todo[] = ".p10k.zsh"; }
+        if ($c[0] === "omz") { $todo[] = ".oh-my-zsh"; }
+    }
+    if (count($todo) === 0) { ui.ok($ctx, ui.t($ctx, "Powłoka jest w porządku — nic do naprawy.", "The shell is fine — nothing to repair.")); return 0; }
+    ui.info($ctx, ui.t($ctx, "Do przywrócenia z /etc/skel: ", "To restore from /etc/skel: ") . join($todo, ", ") . ui.t($ctx, " (stare pliki: *.bak)", " (old files: *.bak)"));
+    if (!ui.confirm($ctx, ui.t($ctx, "Naprawić?", "Repair?"))) { ui.info($ctx, ui.t($ctx, "Anulowano.", "Cancelled.")); return 0; }
+    $fail = 0;
+    foreach ($todo as $n) { if (!restore($ctx, $n)) { $fail++; } }
+    if ($fail > 0) { return 1; }
+    ui.ok($ctx, ui.t($ctx, "Gotowe. Otwórz nowy terminal.", "Done. Open a new terminal."));
+    return 0;
+}
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "status";
+    if ($sub === "status") { return status($ctx); }
+    if ($sub === "repair" || $sub === "fix") { return repair($ctx); }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie shell: ", "Unknown shell command: ") . $sub . "  (status|repair)");
+    return 2;
+}
