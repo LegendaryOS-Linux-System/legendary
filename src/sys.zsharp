@@ -5,6 +5,58 @@ import ui;
 
 func have($cmd) { return Os.which($cmd) !== null; }
 
+# Katalog główny systemu plików (LEGENDARY_ROOT, na potrzeby testów i chroot); zwykle pusty
+func root() {
+    $r = Os.env("LEGENDARY_ROOT");
+    if ($r === null) { return ""; }
+    return $r;
+}
+
+# true dla roota (uid 0); z LEGENDARY_ROOT zawsze true — to tryb testowy, zapisy idą do podanego katalogu
+func is_root() {
+    if (root() !== "") { return true; }
+    return trim(Os.run("id", ["-u"])["stdout"]) === "0";
+}
+
+# Zapis pliku wraz z katalogami nadrzędnymi; w --dry-run tylko pokazuje, co zostałoby zapisane
+func write_text($ctx, $path, $content) {
+    if (!$ctx["quiet"]) { echo ui.dim($ctx, "  " . ">" . " " . $path); }
+    if ($ctx["dry"]) { return null; }
+    $dir = dirname($path);
+    if ($dir !== "") { Os.mkdir($dir); }
+    Os.writeFile($path, $content);
+    return null;
+}
+
+# katalog nadrzędny ścieżki ("" gdy ścieżka nie ma ukośnika)
+func dirname($path) {
+    $parts = split($path, "/");
+    $n = count($parts);
+    if ($n < 2) { return ""; }
+    return join(array_slice($parts, 0, $n - 1), "/");
+}
+
+# SELinux: przywróć etykiety po zapisie w /etc (best effort, bez błędu gdy brak restorecon)
+func relabel($path) {
+    if (have("restorecon")) { Os.run("restorecon", ["-R", $path]); }
+    return null;
+}
+
+# polecenie przez sudo, gdy nie jesteśmy rootem: legendary <args> z przekazaniem ustawień globalnych
+func via_sudo($ctx, $args) {
+    $pre = ["--yes", "--lang", $ctx["lang"]];
+    if (!$ctx["color"]) { $pre[] = "--no-color"; }
+    if (!have("sudo")) {
+        ui.fail($ctx, ui.t($ctx, "Ta operacja wymaga roota, a brak sudo.", "This needs root and sudo is missing."));
+        return 1;
+    }
+    ui.info($ctx, ui.t($ctx, "Wymaga uprawnień roota — używam sudo.", "Needs root — using sudo."));
+    $all = ["legendary"];
+    foreach ($pre as $x) { $all[] = $x; }
+    foreach ($args as $x) { $all[] = $x; }
+    return act($ctx, "sudo", $all);
+}
+
 # polecenie tylko do odczytu: zwraca [status, stdout, stderr]; brak polecenia => status 127
 func capture($cmd, $args) { return Os.run($cmd, $args); }
 
@@ -34,7 +86,7 @@ func read_file($path) {
 # /etc/os-release -> tablica asocjacyjna (cudzysłowy zdjęte)
 func osrelease() {
     $r = [];
-    foreach (split(read_file("/etc/os-release"), "\n") as $line) {
+    foreach (split(read_file(root() . "/etc/os-release"), "\n") as $line) {
         $line = trim($line);
         if ($line === "" || starts_with($line, "#")) { continue; }
         $i = index_of($line, "=");
@@ -112,8 +164,10 @@ func edition_info($st, $os) {
     $b = booted($st);
     $img = parse_image(field($b, "container-image-reference", ""));
     if ($img !== null) { return ["edition" => $img["edition"], "branch" => $img["branch"], "image" => field($b, "container-image-reference", "")]; }
-    $e = has_key($os, "LEGENDARY_EDITION") ? $os["LEGENDARY_EDITION"] : null;
-    $br = has_key($os, "LEGENDARY_BRANCH") ? $os["LEGENDARY_BRANCH"] : null;
+    # finalize.lua zapisuje LEGENDARYOS_EDITION / LEGENDARYOS_BRANCH (starsze obrazy: LEGENDARY_*); branch "none" = edycja bez branchy
+    $e = has_key($os, "LEGENDARYOS_EDITION") ? $os["LEGENDARYOS_EDITION"] : (has_key($os, "LEGENDARY_EDITION") ? $os["LEGENDARY_EDITION"] : null);
+    $br = has_key($os, "LEGENDARYOS_BRANCH") ? $os["LEGENDARYOS_BRANCH"] : (has_key($os, "LEGENDARY_BRANCH") ? $os["LEGENDARY_BRANCH"] : null);
+    if ($br === "none") { $br = null; }
     return ["edition" => $e, "branch" => $br, "image" => null];
 }
 
@@ -187,4 +241,46 @@ func valid_name($s) {
         if (!(is_alpha($c) || is_digit($c) || $c === "." || $c === "_" || $c === "+" || $c === "-")) { return false; }
     }
     return true;
+}
+
+# nazwa edycji bez wołania rpm-ostree: z os-release (działa też na telefonie, który nie jest systemem atomowym)
+func edition_quick() {
+    $os = osrelease();
+    if (has_key($os, "LEGENDARYOS_EDITION")) { return $os["LEGENDARYOS_EDITION"]; }
+    if (has_key($os, "LEGENDARY_EDITION")) { return $os["LEGENDARY_EDITION"]; }
+    return null;
+}
+
+# zwykłe konta do logowania (UID 1000..59999, prawdziwa powłoka), w kolejności z /etc/passwd
+func login_users() {
+    $r = [];
+    foreach (split(read_file(root() . "/etc/passwd"), "\n") as $line) {
+        $f = split($line, ":");
+        if (count($f) < 7) { continue; }
+        $uid = intval($f[2]);
+        if ($uid < 1000 || $uid >= 60000) { continue; }
+        if (ends_with($f[6], "nologin") || ends_with($f[6], "/false")) { continue; }
+        $r[] = $f[0];
+    }
+    return $r;
+}
+
+func is_login_user($name) { return in_array($name, login_users()); }
+
+# pierwsze zwykłe konto albo null
+func first_user() {
+    $u = login_users();
+    if (count($u) === 0) { return null; }
+    return $u[0];
+}
+
+# wartość klucza z pliku INI (KDE/SDDM): [grupa] klucz=wartość; null, gdy brak
+func ini_get($path, $group, $key) {
+    $cur = "";
+    foreach (split(read_file($path), "\n") as $line) {
+        $line = trim($line);
+        if (starts_with($line, "[") && ends_with($line, "]")) { $cur = substr($line, 1, strlen($line) - 2); continue; }
+        if ($cur === $group && starts_with($line, $key . "=")) { return trim(substr($line, strlen($key) + 1, strlen($line) - strlen($key) - 1)); }
+    }
+    return null;
 }
