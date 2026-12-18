@@ -42,13 +42,33 @@ func status($ctx) {
     return 0;
 }
 
-func apply($ctx, $wall) {
+func lnf() { return "org.legendaryos.pxde"; }
+
+# Czy PxDE jest motywem domyślnym: systemowym (/etc/xdg/kdeglobals) i bieżącego użytkownika.
+# Plasma bierze motyw z [KDE] LookAndFeelPackage; pusta wartość u użytkownika = idzie za domyślnym systemowym.
+func default_status($ctx) {
+    $sysv = sys.ini_get(sys.root() . "/etc/xdg/kdeglobals", "KDE", "LookAndFeelPackage");
+    $usr = sys.out_of("kreadconfig6", ["--file", "kdeglobals", "--group", "KDE", "--key", "LookAndFeelPackage"]);
+    ui.heading($ctx, ui.t($ctx, "Domyślny motyw", "Default theme"));
+    ui.kv($ctx, ui.t($ctx, "Systemowy", "System"), $sysv);
+    ui.kv($ctx, ui.t($ctx, "Twój", "Yours"), $usr === "" ? null : $usr);
+    $sys_ok = $sysv === lnf();
+    $usr_ok = $usr === "" || $usr === lnf();
+    if ($sys_ok && $usr_ok) { ui.ok($ctx, ui.t($ctx, "PxDE jest motywem domyślnym.", "PxDE is the default theme.")); return 0; }
+    if (!$sys_ok) { ui.warn($ctx, ui.t($ctx, "Systemowy motyw domyślny to nie PxDE — nowe konta dostaną inny wygląd.", "The system default is not PxDE — new accounts get a different look.")); }
+    if (!$usr_ok) { ui.warn($ctx, ui.t($ctx, "Masz ustawiony inny motyw. Przełącz: legendary pxde apply", "You have another theme set. Switch: legendary pxde apply")); }
+    return 1;
+}
+
+func apply($ctx, $wall, $layout) {
     if (!$ctx["dry"] && sys.data_path("plasma/look-and-feel/org.legendaryos.pxde") === null) {
         ui.fail($ctx, ui.t($ctx, "PxDE nie jest zainstalowane (legendary pxde status).", "PxDE is not installed (legendary pxde status)."));
         return 1;
     }
     ui.step($ctx, ui.t($ctx, "Stosuję PxDE", "Applying PxDE"));
-    $code = sys.act($ctx, "plasma-apply-lookandfeel", ["-a", "org.legendaryos.pxde"]);
+    $lookArgs = ["-a", "org.legendaryos.pxde"];
+    if ($layout) { $lookArgs[] = "--resetLayout"; }
+    $code = sys.act($ctx, "plasma-apply-lookandfeel", $lookArgs);
     sys.act($ctx, "plasma-apply-colorscheme", ["PxDE"]);
     sys.act($ctx, "plasma-apply-cursortheme", ["PxDE-Cursors"]);
     sys.act($ctx, "plasma-apply-desktoptheme", ["PxDE"]);
@@ -64,7 +84,8 @@ func apply($ctx, $wall) {
 func run($ctx, $args, $o) {
     $sub = count($args) > 0 ? $args[0] : "status";
     if ($sub === "status") { return status($ctx); }
-    if ($sub === "apply") { return apply($ctx, "Nebula"); }
+    if ($sub === "apply") { return apply($ctx, "Nebula", $o["layout"]); }
+    if ($sub === "default") { return default_status($ctx); }
     if ($sub === "wallpaper") {
         $n = count($args) > 1 ? lower($args[1]) : "nebula";
         if ($n !== "nebula" && $n !== "skyline") { ui.fail($ctx, "legendary pxde wallpaper <nebula|skyline>"); return 2; }
