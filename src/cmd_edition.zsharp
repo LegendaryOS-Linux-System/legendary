@@ -4,7 +4,7 @@ import sys;
 
 func registry() {
     $r = Os.env("LEGENDARY_REGISTRY");
-    if ($r === null || $r === "") { return "ghcr.io/legendaryos"; }
+    if ($r === null || $r === "") { return "ghcr.io/legendaryos-linux-system"; }
     return $r;
 }
 
