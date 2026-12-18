@@ -1,0 +1,132 @@
+import Std.Os;
+import Std.Json;
+import ui;
+import sys;
+
+# Logowanie w SDDM: pytanie o hasło albo autologowanie. Pierwszy wybór robisz w instalatorze Anaconda
+# ("Wymagaj hasła do tego konta": zaznaczone = hasło, odznaczone = autologowanie); tu możesz go później zmienić.
+
+func conf_file() { return sys.root() . "/etc/sddm.conf.d/20-legendaryos-autologin.conf"; }
+func done_file() { return sys.root() . "/var/lib/legendaryos/autologin.done"; }
+
+func has_sddm() {
+    return Os.exists(sys.root() . "/usr/share/sddm") || Os.exists(sys.root() . "/usr/bin/sddm");
+}
+
+# User= z sekcji [Autologin] jednego pliku konfiguracji SDDM (null, gdy brak)
+func scan_file($path) {
+    $section = "";
+    foreach (split(sys.read_file($path), "\n") as $line) {
+        $line = trim($line);
+        if (starts_with($line, "[") && ends_with($line, "]")) { $section = substr($line, 1, strlen($line) - 2); continue; }
+        if ($section === "Autologin" && starts_with($line, "User=")) {
+            $u = trim(substr($line, 5, strlen($line) - 5));
+            if ($u !== "") { return $u; }
+        }
+    }
+    return null;
+}
+
+# wszystkie pliki SDDM z włączonym autologinem: [[plik, użytkownik], ...]
+func find_autologin() {
+    $found = [];
+    $dirs = [sys.root() . "/etc/sddm.conf.d", sys.root() . "/usr/lib/sddm/sddm.conf.d"];
+    $files = [sys.root() . "/etc/sddm.conf"];
+    foreach ($dirs as $d) {
+        if (!Os.exists($d)) { continue; }
+        foreach (Os.list($d) as $e) {
+            if (ends_with($e, ".conf")) { $files[] = $d . "/" . $e; }
+        }
+    }
+    foreach ($files as $f) {
+        if (!Os.exists($f)) { continue; }
+        $u = scan_file($f);
+        if ($u !== null) { $found[] = [$f, $u]; }
+    }
+    return $found;
+}
+
+func state() {
+    $found = find_autologin();
+    return [
+        "sddm" => has_sddm(),
+        "mode" => count($found) > 0 ? "auto" : "ask",
+        "user" => count($found) > 0 ? $found[0][1] : null,
+        "file" => count($found) > 0 ? $found[0][0] : null,
+        "files" => $found
+    ];
+}
+
+func status($ctx) {
+    $s = state();
+    if ($ctx["json"]) {
+        echo Json.encodePretty(["sddm" => $s["sddm"], "mode" => $s["mode"], "user" => $s["user"], "file" => $s["file"]]);
+        return $s["sddm"] ? 0 : 1;
+    }
+    ui.heading($ctx, ui.t($ctx, "Logowanie (SDDM)", "Login (SDDM)"));
+    if (!$s["sddm"]) {
+        ui.kv($ctx, "SDDM", null);
+        ui.info($ctx, ui.t($ctx, "Ta edycja nie ma SDDM (brak środowiska graficznego) — nie ma czego przełączać.", "This edition has no SDDM (no graphical environment) — nothing to switch."));
+        return 1;
+    }
+    if ($s["mode"] === "auto") {
+        ui.kv($ctx, ui.t($ctx, "Tryb", "Mode"), ui.t($ctx, "autologowanie", "autologin"));
+        ui.kv($ctx, ui.t($ctx, "Konto", "Account"), $s["user"]);
+        ui.kv($ctx, ui.t($ctx, "Plik", "File"), $s["file"]);
+    } else {
+        ui.kv($ctx, ui.t($ctx, "Tryb", "Mode"), ui.t($ctx, "SDDM pyta o hasło", "SDDM asks for a password"));
+    }
+    return 0;
+}
+
+func set_ask($ctx) {
+    if (!has_sddm()) { ui.fail($ctx, ui.t($ctx, "Ta edycja nie ma SDDM.", "This edition has no SDDM.")); return 1; }
+    if (!$ctx["dry"] && !sys.is_root()) { return sys.via_sudo($ctx, ["login", "ask"]); }
+    $mine = conf_file();
+    $other = [];
+    foreach (find_autologin() as $f) { if ($f[0] !== $mine) { $other[] = $f[0]; } }
+    if (Os.exists($mine)) {
+        if (!$ctx["quiet"]) { echo ui.dim($ctx, "  " . "rm" . " " . $mine); }
+        if (!$ctx["dry"]) { Os.remove($mine); }
+    }
+    sys.write_text($ctx, done_file(), "legendary login ask\n");    # usługa z instalatora nie nadpisze tego wyboru
+    if (count($other) > 0) {
+        ui.warn($ctx, ui.t($ctx, "Autologin jest też włączony w: ", "Autologin is also enabled in: ") . join($other, ", "));
+        ui.warn($ctx, ui.t($ctx, "Usuń sekcję [Autologin] z tych plików ręcznie.", "Remove the [Autologin] section from those files by hand."));
+        return 1;
+    }
+    ui.ok($ctx, ui.t($ctx, "SDDM będzie pytał o hasło (od następnego wylogowania).", "SDDM will ask for a password (from the next logout)."));
+    return 0;
+}
+
+func set_auto($ctx, $user) {
+    if (!has_sddm()) { ui.fail($ctx, ui.t($ctx, "Ta edycja nie ma SDDM.", "This edition has no SDDM.")); return 1; }
+    if ($user === null) {
+        $user = Os.env("SUDO_USER");                         # wywołane przez sudo: konto, które go użyło
+        if ($user === null || $user === "" || $user === "root") { $user = sys.first_user(); }
+    }
+    if ($user === null) { ui.fail($ctx, ui.t($ctx, "Nie znaleziono konta. Podaj: legendary login auto <konto>", "No account found. Use: legendary login auto <user>")); return 1; }
+    if (!sys.valid_name($user) || !sys.is_login_user($user)) {
+        ui.fail($ctx, ui.t($ctx, "To nie jest zwykłe konto do logowania (UID 1000+, z powłoką): ", "Not a regular login account (UID 1000+, with a shell): ") . $user);
+        return 2;
+    }
+    if (!ui.confirm($ctx, ui.t($ctx, "Włączyć autologowanie konta ", "Enable autologin for ") . $user . ui.t($ctx, "? Każdy z dostępem do komputera wejdzie na to konto bez hasła.", "? Anyone with access to the computer gets into it without a password."))) {
+        ui.info($ctx, ui.t($ctx, "Anulowano.", "Cancelled."));
+        return 0;
+    }
+    if (!$ctx["dry"] && !sys.is_root()) { return sys.via_sudo($ctx, ["login", "auto", $user]); }
+    sys.write_text($ctx, conf_file(), "[Autologin]\nUser=" . $user . "\nSession=plasma\nRelogin=false\n");
+    sys.write_text($ctx, done_file(), "legendary login auto\n");
+    if (!$ctx["dry"]) { sys.relabel(sys.root() . "/etc/sddm.conf.d"); }
+    ui.ok($ctx, ui.t($ctx, "Autologowanie włączone dla konta ", "Autologin enabled for ") . $user . ui.t($ctx, " (od następnego uruchomienia SDDM).", " (from the next SDDM start)."));
+    return 0;
+}
+
+func run($ctx, $args, $o) {
+    $sub = count($args) > 0 ? $args[0] : "status";
+    if ($sub === "status") { return status($ctx); }
+    if ($sub === "ask" || $sub === "password") { return set_ask($ctx); }
+    if ($sub === "auto" || $sub === "autologin") { return set_auto($ctx, count($args) > 1 ? $args[1] : null); }
+    ui.fail($ctx, ui.t($ctx, "Nieznane polecenie login: ", "Unknown login command: ") . $sub . "  (status|ask|auto [" . ui.t($ctx, "konto", "user") . "])");
+    return 2;
+}
