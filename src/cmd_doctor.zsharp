@@ -1,6 +1,9 @@
 import Std.Os;
 import ui;
 import sys;
+import cmd_login;
+import cmd_tools;
+import cmd_shell;
 
 func line($ctx, $level, $name, $detail) {
     $mark = ui.green($ctx, "✔");
@@ -46,6 +49,37 @@ func run($ctx, $args, $o) {
 
     if (sys.have("wezterm")) { $levels[] = line($ctx, "ok", "WezTerm", Os.which("wezterm")); }
     else { $levels[] = line($ctx, "warn", "WezTerm", ui.t($ctx, "nie zainstalowany", "not installed")); }
+
+    # ---- LegendaryOS: motyw, logowanie, narzędzia HackerOS, powłoka
+    if (sys.data_path("plasma/look-and-feel/org.legendaryos.pxde") !== null) {
+        $dt = sys.ini_get(sys.root() . "/etc/xdg/kdeglobals", "KDE", "LookAndFeelPackage");
+        if ($dt === "org.legendaryos.pxde") { $levels[] = line($ctx, "ok", ui.t($ctx, "Motyw domyślny", "Default theme"), "PxDE"); }
+        else { $levels[] = line($ctx, "warn", ui.t($ctx, "Motyw domyślny", "Default theme"), ui.t($ctx, "nie PxDE (legendary pxde default)", "not PxDE (legendary pxde default)")); }
+    }
+
+    if (cmd_login.has_sddm()) {
+        $ls = cmd_login.state();
+        if ($ls["mode"] === "auto") { $levels[] = line($ctx, "ok", ui.t($ctx, "Logowanie", "Login"), ui.t($ctx, "autologowanie: ", "autologin: ") . $ls["user"]); }
+        else { $levels[] = line($ctx, "ok", ui.t($ctx, "Logowanie", "Login"), ui.t($ctx, "SDDM pyta o hasło", "SDDM asks for a password")); }
+    }
+
+    if (sys.edition_quick() !== "for-phones") {
+        $tn = ui.t($ctx, "Narzędzia HackerOS", "HackerOS tools");
+        if (!Os.exists(cmd_tools.image())) { $levels[] = line($ctx, "warn", $tn, ui.t($ctx, "brak obrazu ", "image missing ") . cmd_tools.image()); }
+        else {
+            $want = cmd_tools.expected_id();
+            $got = cmd_tools.actual_id();
+            if ($want !== "" && $got !== null && $want !== $got) { $levels[] = line($ctx, "fail", $tn, ui.t($ctx, "obraz uszkodzony (legendary tools verify)", "image corrupted (legendary tools verify)")); }
+            else { $levels[] = line($ctx, "ok", $tn, cmd_tools.image()); }
+        }
+    }
+
+    if (sys.have("zsh")) {
+        $bad = 0;
+        foreach (cmd_shell.checks() as $c) { if ($c[1] === "fail") { $bad++; } }
+        if ($bad > 0) { $levels[] = line($ctx, "warn", ui.t($ctx, "Powłoka", "Shell"), ui.t($ctx, "uszkodzona konfiguracja (legendary shell repair)", "broken config (legendary shell repair)")); }
+        else { $levels[] = line($ctx, "ok", ui.t($ctx, "Powłoka", "Shell"), "zsh + Oh My Zsh"); }
+    }
 
     $sess = Os.env("XDG_SESSION_TYPE");
     if ($sess === "wayland") { $levels[] = line($ctx, "ok", ui.t($ctx, "Sesja", "Session"), "Wayland"); }
