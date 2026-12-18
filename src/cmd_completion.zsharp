@@ -1,18 +1,65 @@
 import ui;
 
+func zsh_script() {
+    echo "#compdef legendary";
+    echo "_legendary() {";
+    echo "  local -a cmds opts";
+    echo "  cmds=(";
+    echo "    'status:informacje o systemie'";
+    echo "    'update:aktualizuj system i aplikacje'";
+    echo "    'rollback:wróć do poprzedniego obrazu'";
+    echo "    'pkg:pakiety RPM na obrazie'";
+    echo "    'app:aplikacje Flatpak'";
+    echo "    'edition:edycje systemu'";
+    echo "    'pxde:wygląd PxDE'";
+    echo "    'terminal:konfiguracja WezTerm'";
+    echo "    'login:hasło czy autologowanie w SDDM'";
+    echo "    'tools:narzędzia HackerOS'";
+    echo "    'shell:zsh, Oh My Zsh, powerlevel10k'";
+    echo "    'clean:zwolnij miejsce'";
+    echo "    'doctor:diagnostyka'";
+    echo "    'completion:uzupełnianie poleceń'";
+    echo "    'version:wersja'";
+    echo "    'help:pomoc'";
+    echo "  )";
+    echo "  opts=(--dry-run --yes --json --quiet --no-color --lang --check --reboot --system --apps --no-flatpak --layout)";
+    echo "  if (( CURRENT == 2 )); then";
+    echo "    _describe -t commands 'legendary command' cmds; _values 'option' \$opts; return";
+    echo "  fi";
+    echo "  case \$words[2] in";
+    echo "    pkg) _values 'subcommand' install remove list reset ;;";
+    echo "    app|apps) _values 'subcommand' install remove list search ;;";
+    echo "    edition) _values 'subcommand' show list switch ;;";
+    echo "    pxde) _values 'subcommand' status apply default reset wallpaper ;;";
+    echo "    terminal) _values 'subcommand' status reset ;;";
+    echo "    login) _values 'subcommand' status ask auto ;;";
+    echo "    tools|hackeros) _values 'subcommand' status list verify path mount umount run ;;";
+    echo "    shell) _values 'subcommand' status repair ;;";
+    echo "    completion) _values 'shell' bash zsh ;;";
+    echo "    *) _values 'option' \$opts ;;";
+    echo "  esac";
+    echo "}";
+    echo "_legendary \"\$@\"";
+    return null;
+}
+
 func run($ctx, $args, $o) {
     $shell = count($args) > 0 ? $args[0] : "bash";
-    if ($shell !== "bash") { ui.fail($ctx, ui.t($ctx, "Obsługiwany jest tylko bash.", "Only bash is supported.")); return 2; }
+    if ($shell === "zsh") { zsh_script(); return 0; }
+    if ($shell !== "bash") { ui.fail($ctx, ui.t($ctx, "Obsługiwane: bash, zsh.", "Supported: bash, zsh.")); return 2; }
     echo "_legendary() {";
     echo "  local cur=\"\${COMP_WORDS[COMP_CWORD]}\" prev=\"\${COMP_WORDS[COMP_CWORD-1]}\"";
     echo "  case \"\$prev\" in";
     echo "    pkg) COMPREPLY=( \$(compgen -W \"install remove list reset\" -- \"\$cur\") ); return;;";
     echo "    app) COMPREPLY=( \$(compgen -W \"install remove list search\" -- \"\$cur\") ); return;;";
     echo "    edition) COMPREPLY=( \$(compgen -W \"show list switch\" -- \"\$cur\") ); return;;";
-    echo "    pxde) COMPREPLY=( \$(compgen -W \"status apply reset wallpaper\" -- \"\$cur\") ); return;;";
+    echo "    pxde) COMPREPLY=( \$(compgen -W \"status apply default reset wallpaper\" -- \"\$cur\") ); return;;";
     echo "    terminal) COMPREPLY=( \$(compgen -W \"status reset\" -- \"\$cur\") ); return;;";
+    echo "    login) COMPREPLY=( \$(compgen -W \"status ask auto\" -- \"\$cur\") ); return;;";
+    echo "    tools|hackeros) COMPREPLY=( \$(compgen -W \"status list verify path mount umount run\" -- \"\$cur\") ); return;;";
+    echo "    shell) COMPREPLY=( \$(compgen -W \"status repair\" -- \"\$cur\") ); return;;";
     echo "  esac";
-    echo "  COMPREPLY=( \$(compgen -W \"status update rollback pkg app edition pxde terminal clean doctor completion version help --dry-run --yes --json --quiet --no-color --check --reboot --system --apps --no-flatpak\" -- \"\$cur\") )";
+    echo "  COMPREPLY=( \$(compgen -W \"status update rollback pkg app edition pxde terminal login tools shell clean doctor completion version help --dry-run --yes --json --quiet --no-color --check --reboot --system --apps --no-flatpak --layout\" -- \"\$cur\") )";
     echo "}";
     echo "complete -F _legendary legendary";
     return 0;
